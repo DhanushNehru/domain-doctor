@@ -202,7 +202,7 @@ func runCheck(domain string, resolverName string) tea.Cmd {
 	return func() tea.Msg {
 
 		r := resolver.New(resolverName)
-		result := health.Check(domain, *r)
+		result := health.Check(domain, r)
 
 		return checkDoneMsg{result: result}
 	}

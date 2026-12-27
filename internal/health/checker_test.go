@@ -1,6 +1,9 @@
 package health
 
 import (
+	"context"
+	"errors"
+	"net"
 	"strings"
 	"testing"
 )
@@ -120,5 +123,44 @@ func TestRenderReport_ContainsHint(t *testing.T) {
 	out := h.RenderReport(true)
 	if !strings.Contains(out, "Press Enter or Esc to exit") {
 		t.Error("expected exit hint in report")
+	}
+}
+
+type failingResolver struct{}
+
+func (failingResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+	return nil, errors.New("no host")
+}
+
+func (failingResolver) LookupMX(ctx context.Context, host string) ([]*net.MX, error) {
+	return nil, errors.New("no mx")
+}
+
+func (failingResolver) LookupTXT(ctx context.Context, host string) ([]string, error) {
+	return nil, errors.New("no txt")
+}
+
+// All three lookups fail concurrently; run with `go test -race` this
+// catches the old direct appends to the shared Issues/Warnings slices.
+func TestCheck_ConcurrentFailuresDeterministicOrder(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		h := Check("broken.example", failingResolver{})
+		wantIssues := []string{
+			"No A or AAAA records found. The domain might not be live.",
+			"No MX records found. The domain cannot receive email.",
+			"Could not fetch TXT records for SPF.",
+			"No SPF record found. Your emails are highly likely to go to spam.",
+		}
+		if len(h.Issues) != len(wantIssues) {
+			t.Fatalf("iteration %d: got %d issues %q, want %d", i, len(h.Issues), h.Issues, len(wantIssues))
+		}
+		for j, want := range wantIssues {
+			if h.Issues[j] != want {
+				t.Errorf("iteration %d: Issues[%d] = %q, want %q", i, j, h.Issues[j], want)
+			}
+		}
+		if len(h.Warnings) != 1 || h.Warnings[0] != "No DMARC record found or could not be fetched." {
+			t.Errorf("iteration %d: Warnings = %q", i, h.Warnings)
+		}
 	}
 }

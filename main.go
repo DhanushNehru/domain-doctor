@@ -19,7 +19,7 @@ func main() {
 	r := resolver.New(*resolverFlag)
 
 	if *domain != "" {
-		report := health.Check(*domain, *r)
+		report := health.Check(*domain, r)
 		fmt.Print(report.RenderReport(true))
 		return
 	}
