@@ -41,13 +41,18 @@ func SetResolver(dnsServer string) *net.Resolver {
 	}
 }
 
-// Check performs DNS-based health checks on a domain
-func Check(domain string, r resolver.NetResolver) *DomainHealth {
+// Check performs DNS-based health checks on a domain.
+// The Host, MX and TXT lookups run concurrently; each collects its own
+// issues/warnings and the results are combined in host -> MX -> TXT order
+// after all lookups finish, so no goroutine writes to shared slices.
+func Check(domain string, r resolver.Resolver) *DomainHealth {
 	health := &DomainHealth{
 		Domain: domain,
 	}
 
 	var wg sync.WaitGroup
+	var hostIssues, mxIssues, txtIssues []string
+	var txtWarnings []string
 	wg.Add(3)
 
 	// Check A/AAAA records (Liveness)
@@ -57,7 +62,7 @@ func Check(domain string, r resolver.NetResolver) *DomainHealth {
 		if err == nil && len(ips) > 0 {
 			health.HasARecord = true
 		} else {
-			health.Issues = append(health.Issues, "No A or AAAA records found. The domain might not be live.")
+			hostIssues = append(hostIssues, "No A or AAAA records found. The domain might not be live.")
 		}
 	}()
 
@@ -68,7 +73,7 @@ func Check(domain string, r resolver.NetResolver) *DomainHealth {
 		if err == nil && len(mxs) > 0 {
 			health.HasMXRecord = true
 		} else {
-			health.Issues = append(health.Issues, "No MX records found. The domain cannot receive email.")
+			mxIssues = append(mxIssues, "No MX records found. The domain cannot receive email.")
 		}
 	}()
 
@@ -81,12 +86,12 @@ func Check(domain string, r resolver.NetResolver) *DomainHealth {
 				if strings.HasPrefix(txt, "v=spf1") {
 					health.HasSPF = true
 					if strings.Contains(txt, "+all") {
-						health.Warnings = append(health.Warnings, "SPF record uses '+all', which allows anyone to send email on your behalf. Use '~all' or '-all'.")
+						txtWarnings = append(txtWarnings, "SPF record uses '+all', which allows anyone to send email on your behalf. Use '~all' or '-all'.")
 					}
 				}
 			}
 		} else {
-			health.Issues = append(health.Issues, "Could not fetch TXT records for SPF.")
+			txtIssues = append(txtIssues, "Could not fetch TXT records for SPF.")
 		}
 
 		// Check DMARC (on _dmarc.domain)
@@ -97,16 +102,21 @@ func Check(domain string, r resolver.NetResolver) *DomainHealth {
 				if strings.HasPrefix(txt, "v=DMARC1") {
 					health.HasDMARC = true
 					if strings.Contains(txt, "p=none") {
-						health.Warnings = append(health.Warnings, "DMARC policy is set to 'p=none'. This does not prevent spoofing. Consider upgrading to 'p=quarantine' or 'p=reject'.")
+						txtWarnings = append(txtWarnings, "DMARC policy is set to 'p=none'. This does not prevent spoofing. Consider upgrading to 'p=quarantine' or 'p=reject'.")
 					}
 				}
 			}
 		} else {
-			health.Warnings = append(health.Warnings, "No DMARC record found or could not be fetched.")
+			txtWarnings = append(txtWarnings, "No DMARC record found or could not be fetched.")
 		}
 	}()
 
 	wg.Wait()
+
+	health.Issues = append(health.Issues, hostIssues...)
+	health.Issues = append(health.Issues, mxIssues...)
+	health.Issues = append(health.Issues, txtIssues...)
+	health.Warnings = append(health.Warnings, txtWarnings...)
 
 	if !health.HasSPF {
 		health.Issues = append(health.Issues, "No SPF record found. Your emails are highly likely to go to spam.")
