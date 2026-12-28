@@ -164,3 +164,39 @@ func TestCheck_ConcurrentFailuresDeterministicOrder(t *testing.T) {
 		}
 	}
 }
+
+type dmarcResolver struct{ dmarc string }
+
+func (dmarcResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+	return []string{"192.0.2.1"}, nil
+}
+func (dmarcResolver) LookupMX(ctx context.Context, host string) ([]*net.MX, error) {
+	return []*net.MX{{Host: "mail.example.", Pref: 10}}, nil
+}
+func (r dmarcResolver) LookupTXT(ctx context.Context, host string) ([]string, error) {
+	if strings.HasPrefix(host, "_dmarc.") {
+		return []string{r.dmarc}, nil
+	}
+	return []string{"v=spf1 -all"}, nil
+}
+
+func TestCheck_DMARCSubdomainPolicyIsNotDomainPolicy(t *testing.T) {
+	// sp=none must not be read as p=none: the domain policy here is reject.
+	h := Check("example.com", dmarcResolver{dmarc: "v=DMARC1; p=reject; sp=none"})
+	for _, w := range h.Warnings {
+		if strings.Contains(w, "p=none") {
+			t.Errorf("unexpected p=none warning for p=reject; sp=none: %q", h.Warnings)
+		}
+	}
+	// Spaces around "=" are allowed in DMARC tags and still mean p=none.
+	h = Check("example.com", dmarcResolver{dmarc: "v=DMARC1; p = none"})
+	found := false
+	for _, w := range h.Warnings {
+		if strings.Contains(w, "p=none") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected p=none warning for 'p = none', got %q", h.Warnings)
+	}
+}
