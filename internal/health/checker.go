@@ -106,7 +106,7 @@ func Check(domain string, r resolver.Resolver) *DomainHealth {
 			for _, txt := range dmarcTxts {
 				if strings.HasPrefix(txt, "v=DMARC1") {
 					health.HasDMARC = true
-					if strings.Contains(txt, "p=none") {
+					if dmarcPolicy(txt) == "none" {
 						txtWarnings = append(txtWarnings, "DMARC policy is set to 'p=none'. This does not prevent spoofing. Consider upgrading to 'p=quarantine' or 'p=reject'.")
 					}
 				}
@@ -239,4 +239,18 @@ func renderScoreBar(passed, total int) string {
 	label := scoreBarLabel.Render(fmt.Sprintf(" %d/%d checks passed", passed, total))
 
 	return lipgloss.JoinHorizontal(lipgloss.Left, bar, label)
+}
+
+// dmarcPolicy returns the value of the DMARC "p" tag, or "" if there is
+// none. Tags are parsed rather than substring-matched so that, for
+// example, "sp=none" (the subdomain policy) is not mistaken for the
+// domain policy "p=none", and spaces around "=" are accepted.
+func dmarcPolicy(record string) string {
+	for _, tag := range strings.Split(record, ";") {
+		name, value, ok := strings.Cut(tag, "=")
+		if ok && strings.TrimSpace(name) == "p" {
+			return strings.ToLower(strings.TrimSpace(value))
+		}
+	}
+	return ""
 }
