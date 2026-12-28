@@ -225,7 +225,6 @@ func renderScoreBar(passed, total int) string {
 	return lipgloss.JoinHorizontal(lipgloss.Left, bar, label)
 }
 
-
 // dmarcPolicy returns the value of the DMARC "p" tag, or "" if there is
 // none. Tags are parsed rather than substring-matched so that, for
 // example, "sp=none" (the subdomain policy) is not mistaken for the
