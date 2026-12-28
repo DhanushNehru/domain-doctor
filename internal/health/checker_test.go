@@ -165,6 +165,21 @@ func TestCheck_ConcurrentFailuresDeterministicOrder(t *testing.T) {
 	}
 }
 
+type mxResolver struct{ mxs []*net.MX }
+
+func (mxResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+	return []string{"192.0.2.1"}, nil
+}
+func (r mxResolver) LookupMX(ctx context.Context, host string) ([]*net.MX, error) {
+	return r.mxs, nil
+}
+func (mxResolver) LookupTXT(ctx context.Context, host string) ([]string, error) {
+	if strings.HasPrefix(host, "_dmarc.") {
+		return []string{"v=DMARC1; p=reject"}, nil
+  }
+  return []string{"v=spf1 -all"}, nil
+}
+
 type dmarcResolver struct{ dmarc string }
 
 func (dmarcResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
@@ -178,6 +193,31 @@ func (r dmarcResolver) LookupTXT(ctx context.Context, host string) ([]string, er
 		return []string{r.dmarc}, nil
 	}
 	return []string{"v=spf1 -all"}, nil
+}
+
+func TestCheck_NullMXDoesNotPassReceiverCheck(t *testing.T) {
+	// RFC 7505 null MX: the domain explicitly accepts no email, so the
+	// Email Receiver check must fail rather than pass on len(mxs) > 0.
+	h := Check("example.com", mxResolver{mxs: []*net.MX{{Host: ".", Pref: 0}}})
+	if h.HasMXRecord {
+		t.Errorf("null MX reported as a usable MX record: %+v", h)
+	}
+	found := false
+	for _, issue := range h.Issues {
+		if strings.Contains(issue, "Null MX") {
+      found = true
+    }
+  }
+  
+    if !found {
+      t.Errorf("expected a null MX issue, got %q", h.Issues)
+    }
+  
+    // A real mail host alongside the null host still passes.
+    h = Check("example.com", mxResolver{mxs: []*net.MX{{Host: ".", Pref: 0}, {Host: "mail.example.", Pref: 10}}})
+    if !h.HasMXRecord {
+      t.Errorf("real MX host not recognised: %+v", h)
+    }
 }
 
 func TestCheck_DMARCSubdomainPolicyIsNotDomainPolicy(t *testing.T) {

@@ -70,8 +70,13 @@ func Check(domain string, r resolver.Resolver) *DomainHealth {
 	go func() {
 		defer wg.Done()
 		mxs, err := r.LookupMX(context.Background(), domain)
-		if err == nil && len(mxs) > 0 {
+		if err == nil && hasUsableMX(mxs) {
 			health.HasMXRecord = true
+		} else if err == nil && len(mxs) > 0 {
+			// A null MX record (RFC 7505: a single MX with host ".")
+			// is the domain explicitly declaring that it accepts no
+			// email, so it must not pass the receiver check.
+			mxIssues = append(mxIssues, "Null MX record found. The domain explicitly does not accept email.")
 		} else {
 			mxIssues = append(mxIssues, "No MX records found. The domain cannot receive email.")
 		}
@@ -123,6 +128,17 @@ func Check(domain string, r resolver.Resolver) *DomainHealth {
 	}
 
 	return health
+}
+
+// hasUsableMX reports whether any MX record names a real mail host.
+// The null MX host "." (RFC 7505) and empty hosts do not count.
+func hasUsableMX(mxs []*net.MX) bool {
+	for _, mx := range mxs {
+		if mx != nil && mx.Host != "" && mx.Host != "." {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *DomainHealth) RenderReport(showHint bool) string {
